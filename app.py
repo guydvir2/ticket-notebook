@@ -7,7 +7,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("TN_DB", os.path.join(BASE, "tickets.db"))
 PORT = int(os.environ.get("TN_PORT", "8080"))
-FIELDS = ["title", "section", "status", "problem", "cause", "fix", "open"]
+FIELDS = ["title", "section", "status", "problem", "cause", "fix", "open", "urgency", "due"]
+URGENCIES = ["low", "normal", "high"]
 SECTIONS = ["Networking", "HA", "Proxmox"]
 STATUSES = ["red", "yellow", "gray", "green"]
 
@@ -169,8 +170,10 @@ def init():
                   + ", created TEXT, updated TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS sections("
                   "id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE)")
-        if "secret" not in [r["name"] for r in c.execute("PRAGMA table_info(tickets)")]:
-            c.execute("ALTER TABLE tickets ADD COLUMN secret TEXT NOT NULL DEFAULT ''")
+        have = [r["name"] for r in c.execute("PRAGMA table_info(tickets)")]
+        for f in FIELDS + ["secret"]:
+            if f not in have:
+                c.execute(f"ALTER TABLE tickets ADD COLUMN \"{f}\" TEXT NOT NULL DEFAULT ''")
         c.execute("CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, "
                   "title TEXT NOT NULL, body TEXT NOT NULL, created TEXT, updated TEXT)")
         if "notebook" not in [r["name"] for r in c.execute("PRAGMA table_info(notes)")]:
@@ -208,6 +211,14 @@ def clean(d):
         raise ValueError("Choose a section")
     if t["status"] not in STATUSES:
         raise ValueError("Choose a status")
+    t["urgency"] = t["urgency"] or "normal"
+    if t["urgency"] not in URGENCIES:
+        raise ValueError("Choose an urgency")
+    if t["due"]:
+        try:
+            t["due"] = datetime.date.fromisoformat(t["due"]).isoformat()
+        except ValueError:
+            raise ValueError("Due date must look like 2026-12-31")
     return t
 
 
@@ -262,6 +273,7 @@ def draft(text):
     t["section"] = next((n for n in names if n.lower() == t["section"].lower()), "")
     if t["status"] not in STATUSES:
         t["status"] = "red"
+    t["urgency"], t["due"] = "normal", ""
     return t
 
 
@@ -414,7 +426,7 @@ class H(BaseHTTPRequestHandler):
                 cols = ",".join(f'"{f}"' for f in FIELDS)
                 tid = c.execute(
                     f"INSERT INTO tickets({cols},secret,created,updated) "
-                    f"VALUES({','.join('?' * 10)})",
+                    f"VALUES({','.join('?' * (len(FIELDS) + 3))})",
                     [*t.values(), seal(secret or ""), now, now]).lastrowid
                 ok = True
             else:

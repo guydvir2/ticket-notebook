@@ -32,6 +32,8 @@ To stop it: `bash desktop.sh stop`. After a `git pull`, stop it and click the ic
   numbers have gaps once you delete a ticket.
 - Search also matches a serial, so `#007` finds that ticket.
 - The three counts at the top filter by status. Tap one, tap again to clear.
+- Each ticket has an **urgency** (low, normal, high) and an optional **finish by** date.
+  High comes first in its group; a red tag shows when a ticket is overdue.
 - Tap a ticket to read it. Change status straight from that screen.
 - **Copy for chat** puts the ticket back in template form, ready to paste into a chat.
 - **paste** takes an error, a log or part of a chat. The AI writes the ticket and

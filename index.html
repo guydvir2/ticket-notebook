@@ -93,6 +93,8 @@ dialog::backdrop{background:#0008}
 .btn.primary{background:var(--accent);color:#FFF;font-weight:600}
 .quiet{display:block;width:100%;margin-top:14px;padding:10px;color:var(--red)}
 label{display:block;margin-bottom:14px;font-size:13px;color:var(--muted)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.flag{font-weight:600;color:var(--red)}.late{color:var(--red);font-weight:600}.soon{color:var(--yellow);font-weight:600}
 label input,label select,label textarea{display:block;width:100%;margin-top:5px;padding:11px 13px;
   font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px}
 label textarea{min-height:80px;resize:vertical}
@@ -163,6 +165,12 @@ label textarea{min-height:80px;resize:vertical}
   <label>Status<select name="status">
     <option value="red">Open</option><option value="yellow">Partly fixed</option><option value="gray">Paused</option>
     <option value="green">Fixed</option></select></label>
+  <div class="pair">
+    <label>Urgency<select name="urgency">
+      <option value="low">Low</option><option value="normal" selected>Normal</option>
+      <option value="high">High</option></select></label>
+    <label>Finish by (optional)<input name="due" type="date"></label>
+  </div>
   <label>Problem<textarea name="problem" placeholder="What you saw"></textarea></label>
   <label>Cause<textarea name="cause" placeholder="Why it happened"></textarea></label>
   <label>Fix<textarea name="fix" placeholder="What made it work"></textarea></label>
@@ -248,13 +256,32 @@ let SECTIONS = [];
 const STATUS = {red: 'open', yellow: 'partly fixed', gray: 'paused', green: 'fixed'};
 const LABELS = {problem: 'Problem', cause: 'Cause', fix: 'Fix', open: 'Still open'};
 const KEYS = {title: 'title', section: 'section', status: 'status', problem: 'problem',
-              cause: 'cause', fix: 'fix', 'still open': 'open'};
+              cause: 'cause', fix: 'fix', 'still open': 'open', urgency: 'urgency', 'finish by': 'due'};
 let all = [], section = 'Board', query = '', current = null;
 
 /* ---------- helpers ---------- */
 const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
 const code = s => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>');
 const serial = id => '#' + String(id).padStart(3, '0');
+const daysLeft = t => {
+  if (!t.due || t.status === 'green') return null;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return Math.round((new Date(t.due + 'T00:00:00') - today) / 86400000);
+};
+function tags(t) {
+  const out = [];
+  if (t.urgency === 'high') out.push('<span class="flag">&#9873; high</span>');
+  if (t.urgency === 'low') out.push('low');
+  const d = daysLeft(t);
+  if (d !== null) out.push(d < 0 ? `<span class="late">overdue ${-d}d</span>`
+    : d === 0 ? '<span class="late">due today</span>'
+    : d <= 3 ? `<span class="soon">due in ${d}d</span>`
+    : `due ${new Date(t.due + 'T00:00:00').toLocaleDateString(undefined, {day: 'numeric', month: 'short'})}`);
+  return out.map(x => ' · ' + x).join('');
+}
+const URG = {high: 0, normal: 1, low: 2};
+const byUrgency = (a, b) => (URG[a.urgency] ?? 1) - (URG[b.urgency] ?? 1) ||
+  (a.due || '9999').localeCompare(b.due || '9999');
 const gist = t => (t.problem || '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
 
 function rel(iso) {
@@ -288,7 +315,8 @@ function asTemplate(t) {
   return [`Ticket ${serial(t.id)}, opened ${t.created.slice(0, 10)}`,
           `Title: ${t.title}`, `Section: ${t.section}`, `Status: ${t.status}`,
           `Problem: ${t.problem}`, `Cause: ${t.cause}`, `Fix: ${t.fix}`,
-          `Still open: ${t.open}`].join('\n');
+          `Still open: ${t.open}`, `Urgency: ${t.urgency || 'normal'}`,
+          `Finish by: ${t.due || ''}`].join('\n');
 }
 
 /* ---------- checklists: lines like "[ ] step" or "- [x] step" ---------- */
@@ -438,7 +466,7 @@ function render() {
     b.innerHTML =
       '<i class="dot" aria-hidden="true"></i><div class="text">' +
       `<h2>${esc(t.title)}${t.has_secret ? '<span class="lockmark">&#128274;</span>' : ''}</h2>` +
-      `<div class="meta">${serial(t.id)} · ${esc(t.section)} · ${rel(t.created)}</div>` +
+      `<div class="meta">${serial(t.id)} · ${esc(t.section)} · ${rel(t.created)}${tags(t)}</div>` +
       (progress(t) || (g ? `<p class="gist">${esc(g)}</p>` : '')) +
       '</div><span class="chev" aria-hidden="true">›</span>';
     b.onclick = () => detail(t);
@@ -446,7 +474,7 @@ function render() {
   };
 
   $('list').replaceChildren(...Object.keys(STATUS).flatMap(s => {
-    const items = shown.filter(t => t.status === s);
+    const items = shown.filter(t => t.status === s).sort(byUrgency);
     if (!items.length) return [];
     const head = document.createElement('div');
     head.className = 'head';
@@ -466,8 +494,9 @@ function board() {
     const red = ts.filter(t => t.status === 'red').length;
     const yellow = ts.filter(t => t.status === 'yellow').length;
     const gray = ts.filter(t => t.status === 'gray').length;
+    const late = ts.filter(t => (daysLeft(t) ?? 1) < 0).length;
     const status = red ? 'red' : yellow ? 'yellow' : gray ? 'gray' : 'green';
-    const parts = [red && `${red} open`, yellow && `${yellow} partly fixed`, gray && `${gray} paused`].filter(Boolean);
+    const parts = [red && `${red} open`, yellow && `${yellow} partly fixed`, gray && `${gray} paused`, late && `${late} overdue`].filter(Boolean);
     return {name, status, red, yellow,
             note: parts.join(' · ') || (ts.length ? `all ${ts.length} fixed` : 'no tickets')};
   }).sort((a, b) => rank[a.status] - rank[b.status] || b.red - a.red || b.yellow - a.yellow);
@@ -521,7 +550,7 @@ function detail(t) {
     `<span style="margin-right:14px">${esc(t.section)}</span>` +
     `<span>opened ${rel(t.created)}` +
     (t.updated.slice(0, 10) !== t.created.slice(0, 10) ? `, updated ${rel(t.updated)}` : '') +
-    '</span>';
+    '</span>' + tags(t).replace(/ · /g, '<span style="margin-left:14px"></span>');
   $('dSeg').replaceChildren(...Object.keys(STATUS).map(s => {
     const b = document.createElement('button');
     b.className = s;
@@ -599,7 +628,7 @@ function parse(text) {
   let key = null;
   for (const line of text.split('\n')) {
     const m = line.replace(/\*\*/g, '')
-      .match(/^\s*[-*]?\s*(title|section|status|problem|cause|fix|still open)\s*:\s*(.*)$/i);
+      .match(/^\s*[-*]?\s*(title|section|status|problem|cause|fix|still open|urgency|finish by)\s*:\s*(.*)$/i);
     if (m) { key = KEYS[m[1].toLowerCase()]; t[key] = m[2]; }
     else if (key) t[key] += '\n' + line;
   }
@@ -607,6 +636,8 @@ function parse(text) {
   const low = (t.status || '').toLowerCase();
   t.status = Object.keys(STATUS).find(k => low.includes(k) || low.includes(STATUS[k])) || 'red';
   t.section = SECTIONS.find(s => s.toLowerCase() === (t.section || '').toLowerCase()) || '';
+  t.urgency = ['low', 'high'].find(u => (t.urgency || '').toLowerCase().includes(u)) || 'normal';
+  t.due = /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : '';
   return t;
 }
 
