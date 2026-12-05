@@ -94,7 +94,8 @@ dialog::backdrop{background:#0008}
 .btn.primary{background:var(--accent);color:#FFF;font-weight:600}
 .quiet{display:block;width:100%;margin-top:14px;padding:10px;color:var(--red)}
 label{display:block;margin-bottom:14px;font-size:13px;color:var(--muted)}
-.sig{margin:32px 0 8px;text-align:center;font-size:12px;letter-spacing:.04em;color:var(--muted)}
+.sig{flex:none;font-size:12px;letter-spacing:.03em;color:var(--muted);opacity:.85}
+@media (max-width:360px){.sig{display:none}}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .flag{font-weight:600;color:var(--red)}.late{color:var(--red);font-weight:600}.soon{color:var(--yellow);font-weight:600}
 label input,label select,label textarea{display:block;width:100%;margin-top:5px;padding:11px 13px;
@@ -135,10 +136,10 @@ label textarea{min-height:80px;resize:vertical}
 <input class="search" id="q" type="search" placeholder="Search" autocomplete="off">
 <div class="chips" id="chips"></div>
 <div id="list"></div>
-<footer class="sig">Dvir IoT Technologies</footer>
 
 <button class="fab" id="add" aria-label="New ticket"><span>+</span></button>
 <div class="sbar" role="status"><span id="ver">v…</span><span class="msg" id="barMsg"></span>
+  <span class="sig">Dvir IoT Technologies</span>
   <button id="barBtn" hidden></button></div>
 <div class="toast" id="toast" role="status"></div>
 
@@ -786,7 +787,7 @@ async function checkVersion(refresh) {
     version = v.version;
     $('ver').textContent = 'v' + v.version;
     if (v.can_update) {
-      bar(v.latest !== v.version ? `v${v.latest} is available` : `${v.behind} new change${v.behind > 1 ? 's' : ''} available`,
+      bar(v.latest !== v.version ? `v${v.latest} ready` : `${v.behind} change${v.behind > 1 ? 's' : ''} ready`,
           'new', {label: 'Update', main: true, run: update});
       toast('A newer version is available');
     } else if (v.error) {
