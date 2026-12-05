@@ -35,9 +35,11 @@ To stop it: `bash desktop.sh stop`. After a `git pull`, stop it and click the ic
 - Each ticket has an **urgency** (low, normal, high) and an optional **finish by** date.
   High comes first in its group; a red tag shows when a ticket is overdue.
 - Tap a ticket to read it. Change status straight from that screen.
-- **Ask AI to refine** (inside a ticket): type what to change, e.g. "add the fix: new PSU" or
-  "shorten the problem". The AI rewrites the ticket and opens it for review before saving.
-  Urgency, date and the secret note are never sent or changed.
+- **+** opens a chat with the AI. Describe the problem; it may ask a question or two, then offers
+  **Create ticket**, which opens the ticket for review before saving. **Fill in by hand** skips the AI.
+- Inside a ticket, **Chat** continues the conversation, saved with the ticket. Ask what to try next,
+  or tell it what changed; it offers **Review and apply** with the changes listed.
+  Urgency, date and the secret note are never sent to the AI or changed by it.
 - **Copy for chat** puts the ticket back in template form, ready to paste into a chat.
 - **paste** takes an error, a log or part of a chat. The AI writes the ticket and
   opens it for review before saving. A filled template is read directly, no AI needed.

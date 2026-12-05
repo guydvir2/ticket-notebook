@@ -174,6 +174,8 @@ def init():
         for f in FIELDS + ["secret"]:
             if f not in have:
                 c.execute(f"ALTER TABLE tickets ADD COLUMN \"{f}\" TEXT NOT NULL DEFAULT ''")
+        c.execute("CREATE TABLE IF NOT EXISTS chats(ticket INTEGER PRIMARY KEY, "
+                  "messages TEXT NOT NULL DEFAULT '[]')")
         c.execute("CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, "
                   "title TEXT NOT NULL, body TEXT NOT NULL, created TEXT, updated TEXT)")
         if "notebook" not in [r["name"] for r in c.execute("PRAGMA table_info(notes)")]:
@@ -253,15 +255,13 @@ Rules:
 Write in English."""
 
 
-def ask_ai(system, user, names):
-    """Send one request to the OmniRoute gateway and read a ticket back."""
+def call_ai(messages):
+    """Send a conversation to the OmniRoute gateway, return the reply text."""
     if not (AI_URL and AI_KEY):
         raise RuntimeError("AI is not set up. Add TN_AI_URL and TN_AI_KEY to ai.env")
     req = urllib.request.Request(
         AI_URL + "/chat/completions",
-        data=json.dumps({"model": AI_MODEL, "temperature": 0.2, "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user}]}).encode(),
+        data=json.dumps({"model": AI_MODEL, "temperature": 0.3, "messages": messages}).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + AI_KEY})
     try:
         with urllib.request.urlopen(req, timeout=90) as r:
@@ -272,19 +272,104 @@ def ask_ai(system, user, names):
         raise RuntimeError(f"Cannot reach OmniRoute ({getattr(e, 'reason', e)})")
     except (KeyError, IndexError, ValueError):
         raise RuntimeError("OmniRoute sent an answer this app cannot read")
+    return reply
+
+
+def json_in(reply):
     m = re.search(r"\{.*\}", reply, re.S)
     try:
         d = json.loads(m.group(0)) if m else None
     except ValueError:
         d = None
-    if not isinstance(d, dict):
-        raise RuntimeError("The AI did not return a ticket. Try again")
+    return d if isinstance(d, dict) else None
+
+
+def as_ticket(d, names):
     t = {f: d.get(f, "") for f in FIELDS}
     for f in FIELDS:
         v = t[f]
         t[f] = "\n".join(map(str, v)) if isinstance(v, list) else str(v or "").strip()
     t["section"] = next((n for n in names if n.lower() == t["section"].lower()), "")
     return t
+
+
+def ask_ai(system, user, names):
+    """One request that must come back as a ticket."""
+    d = json_in(call_ai([{"role": "system", "content": system}, {"role": "user", "content": user}]))
+    if not d:
+        raise RuntimeError("The AI did not return a ticket. Try again")
+    return as_ticket(d, names)
+
+
+CHAT = """You are a home-lab and smart-home helper inside a ticket app (Proxmox, networking,
+Home Assistant, self-hosted apps, IoT). %s
+Always reply with JSON only:
+{"reply": "your message to the user", "ticket": null or a full ticket}
+A ticket is {"title": "...", "section": "...", "status": "red|yellow|gray|green",
+ "problem": "...", "cause": "...", "fix": "...", "open": "..."}
+Ticket rules:
+- section is exactly one of: %s.
+- status: red nothing fixed, yellow partly fixed, gray paused or waiting, green fixed.
+- title under 60 characters. Commands and paths in `backticks`. open as "[ ] item" lines.
+- Never invent facts the user did not give. Leave a field "" if unknown.
+- Replace any password, token or key with [hidden].
+Reply rules: short and practical, plain words, no more than 6 lines unless asked.
+Write in English."""
+
+CHAT_NEW = """The user is opening a NEW ticket. Understand the problem. If key facts are missing
+(what system, what they saw, what changed), ask at most 2 short questions, one turn at a time.
+As soon as you know enough, or the user asks, put the full proposed ticket in "ticket"."""
+
+CHAT_OLD = """The user is talking about this EXISTING ticket:
+%s
+Help: answer questions, suggest causes and next steps. When the user gives new facts, reports
+progress, or asks to change the ticket, put the full updated ticket in "ticket" (change only what
+is needed, keep the rest word for word). Otherwise "ticket" is null."""
+
+
+def chat(ticket, history):
+    """One chat turn. ticket is None for a new ticket. Secret notes never go to the AI."""
+    names = sections()
+    if ticket:
+        old = {k: str(ticket.get(k, "") or "") for k in FIELDS}
+        ctx = CHAT_OLD % json.dumps({k: old[k] for k in AI_KEYS}, ensure_ascii=False)
+    else:
+        old, ctx = None, CHAT_NEW
+    msgs = [{"role": "system", "content": CHAT % (ctx, ", ".join(names))}]
+    msgs += [{"role": m["role"], "content": m["content"]} for m in history[-20:]]
+    raw = call_ai(msgs)
+    d = json_in(raw)
+    reply = str(d.get("reply", "")).strip() if d else ""
+    proposal = d.get("ticket") if d else None
+    if not d:
+        reply = raw.strip()
+    t = None
+    if isinstance(proposal, dict) and (proposal.get("title") or old):
+        t = as_ticket(proposal, names)
+        if old:
+            for k in ("title", "section"):
+                t[k] = t[k] or old[k]
+            if t["status"] not in STATUSES:
+                t["status"] = old["status"]
+            t["urgency"], t["due"] = old["urgency"], old["due"]
+        else:
+            if t["status"] not in STATUSES:
+                t["status"] = "red"
+            t["urgency"], t["due"] = "normal", ""
+    return {"reply": reply or "Done.", "ticket": t}
+
+
+def clean_history(v):
+    if not isinstance(v, list) or len(v) > 200:
+        raise ValueError("Send a list of messages")
+    out = []
+    for m in v:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+            raise ValueError("Bad message")
+        text = str(m.get("content", "")).strip()[:8000]
+        if text:
+            out.append({"role": m["role"], "content": text})
+    return out
 
 
 def draft(text):
@@ -349,12 +434,19 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/tickets":
             c = db()
             rows = [dict(r) for r in c.execute(
-                "SELECT * FROM tickets ORDER BY CASE status WHEN 'red' THEN 0 "
+                "SELECT t.*, COALESCE(json_array_length(ch.messages), 0) AS chat_count "
+                "FROM tickets t LEFT JOIN chats ch ON ch.ticket = t.id ORDER BY CASE status WHEN 'red' THEN 0 "
                 "WHEN 'yellow' THEN 1 WHEN 'gray' THEN 2 ELSE 3 END, updated DESC, id DESC")]
             c.close()
             for r in rows:  # the secret stays on the server until asked for
                 r["has_secret"] = bool(r.pop("secret", ""))
             return self.send(200, rows)
+        m = re.fullmatch(r"/api/tickets/(\d+)/chat", self.path)
+        if m:
+            c = db()
+            r = c.execute("SELECT messages FROM chats WHERE ticket=?", (int(m[1]),)).fetchone()
+            c.close()
+            return self.send(200, json.loads(r["messages"]) if r else [])
         m = re.fullmatch(r"/api/tickets/(\d+)/secret", self.path)
         if m:
             c = db()
@@ -580,6 +672,21 @@ class H(BaseHTTPRequestHandler):
             return self.write_draft()
         if self.path == "/api/refine":
             return self.write_refine()
+        if self.path == "/api/chat":
+            try:
+                d = self.read_json(400000)
+                history = clean_history(d.get("messages"))
+                if not history or history[-1]["role"] != "user":
+                    raise ValueError("Write a message first")
+                ticket = d.get("ticket")
+                if ticket is not None and not isinstance(ticket, dict):
+                    raise ValueError("Bad ticket")
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            try:
+                return self.send(200, chat(ticket, history))
+            except RuntimeError as e:
+                return self.send(502, {"error": str(e)})
         if self.path == "/api/sections":
             return self.add_section()
         if self.path == "/api/tickets":
@@ -589,6 +696,22 @@ class H(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def do_PUT(self):
+        m = re.fullmatch(r"/api/tickets/(\d+)/chat", self.path)
+        if m:
+            try:
+                history = clean_history(self.read_json(400000).get("messages"))
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            c = db()
+            with c:
+                if not c.execute("SELECT 1 FROM tickets WHERE id=?", (int(m[1]),)).fetchone():
+                    c.close()
+                    return self.send(404, {"error": "Ticket is gone"})
+                c.execute("INSERT INTO chats(ticket, messages) VALUES(?, ?) ON CONFLICT(ticket) "
+                          "DO UPDATE SET messages=excluded.messages",
+                          (int(m[1]), json.dumps(history, ensure_ascii=False)))
+            c.close()
+            return self.send(200, {"saved": len(history)})
         nid = self.note_id()
         if nid is not None:
             return self.write_note(nid)
@@ -611,6 +734,7 @@ class H(BaseHTTPRequestHandler):
         c = db()
         with c:
             ok = c.execute("DELETE FROM tickets WHERE id=?", (tid,)).rowcount > 0
+            c.execute("DELETE FROM chats WHERE ticket=?", (tid,))
         c.close()
         self.send(200 if ok else 404, {"deleted": ok} if ok else {"error": "Ticket is gone"})
 

@@ -101,6 +101,15 @@ label{display:block;margin-bottom:14px;font-size:13px;color:var(--muted)}
   border-radius:10px;background:var(--card);color:var(--ink)}
 .ask .go{padding:0 16px;border-radius:10px;background:var(--accent);color:#FFF;font-size:15px;font-weight:600}
 .ask .go:disabled{opacity:.6}
+.log{display:flex;flex-direction:column;gap:8px;max-height:52dvh;overflow-y:auto;margin:4px 0 10px}
+.log:empty{display:none}
+.bub{max-width:85%;padding:9px 12px;border-radius:14px;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bub.user{align-self:flex-end;background:var(--accent);color:#FFF;border-bottom-right-radius:4px}
+.bub.assistant{align-self:flex-start;background:var(--card);border-bottom-left-radius:4px}
+.bub.wait{color:var(--muted)}
+.prop{padding:12px 14px;margin-bottom:10px;border:1px solid var(--accent);border-radius:12px;background:var(--card)}
+.prop b{display:block;margin-bottom:2px}.prop span{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
+.prop button{width:100%;padding:10px;border-radius:10px;background:var(--accent);color:#FFF;font-weight:600}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .flag{font-weight:600;color:var(--red)}.late{color:var(--red);font-weight:600}.soon{color:var(--yellow);font-weight:600}
 label input,label select,label textarea{display:block;width:100%;margin-top:5px;padding:11px 13px;
@@ -156,9 +165,8 @@ label textarea{min-height:80px;resize:vertical}
   <div id="dProg"></div>
   <div id="dFields"></div>
   <form class="ask" id="aForm">
-    <input id="aText" autocomplete="off" maxlength="2000"
-      placeholder="Ask AI to refine, e.g. add the fix: replaced the PSU">
-    <button class="go" id="aGo" type="submit"><span>Refine</span></button>
+    <input id="aText" autocomplete="off" maxlength="2000" placeholder="Chat with AI about this ticket">
+    <button class="go" id="aGo" type="submit"><span>Chat</span></button>
   </form>
   <p class="err" id="aErr"></p>
   <div class="acts">
@@ -210,6 +218,21 @@ label textarea{min-height:80px;resize:vertical}
     <button class="btn" type="button" id="sCancel">Cancel</button>
   </div>
 </form></dialog>
+
+<dialog id="chat"><div class="pane">
+  <div class="grab"></div>
+  <h2 class="sheet-title" id="cTitle">New ticket</h2>
+  <div class="sheet-meta" id="cSub"></div>
+  <div class="log" id="cLog"></div>
+  <div id="cProp"></div>
+  <form class="ask" id="cForm">
+    <input id="cText" autocomplete="off" maxlength="4000" placeholder="Describe the problem">
+    <button class="go" id="cGo" type="submit"><span>Send</span></button>
+  </form>
+  <p class="err" id="cErr"></p>
+  <button class="link" id="cManual" style="display:block;margin:6px auto 0">Fill in by hand instead</button>
+  <button class="x" id="cClose" aria-label="Close">&#10005;</button>
+</div></dialog>
 
 <dialog id="paster"><div class="pane">
   <div class="grab"></div>
@@ -273,6 +296,7 @@ const LABELS = {problem: 'Problem', cause: 'Cause', fix: 'Fix', open: 'Still ope
 const KEYS = {title: 'title', section: 'section', status: 'status', problem: 'problem',
               cause: 'cause', fix: 'fix', 'still open': 'open', urgency: 'urgency', 'finish by': 'due'};
 let all = [], section = 'Board', query = '', current = null;
+let chatTicket = null, chatLog = [], chatProp = null, pendingChat = null;
 
 /* ---------- helpers ---------- */
 const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
@@ -480,7 +504,7 @@ function render() {
     const g = gist(t);
     b.innerHTML =
       '<i class="dot" aria-hidden="true"></i><div class="text">' +
-      `<h2>${esc(t.title)}${t.has_secret ? '<span class="lockmark">&#128274;</span>' : ''}</h2>` +
+      `<h2>${esc(t.title)}${t.has_secret ? '<span class="lockmark">&#128274;</span>' : ''}${t.chat_count ? `<span class="lockmark">&#128172; ${t.chat_count}</span>` : ''}</h2>` +
       `<div class="meta">${serial(t.id)} · ${esc(t.section)} · ${rel(t.created)}${tags(t)}</div>` +
       (progress(t) || (g ? `<p class="gist">${esc(g)}</p>` : '')) +
       '</div><span class="chev" aria-hidden="true">›</span>';
@@ -559,6 +583,7 @@ $('sForm').onsubmit = async e => {
 /* ---------- detail ---------- */
 function detail(t) {
   $('aText').value = ''; $('aErr').textContent = '';
+  $('aText').placeholder = t.chat_count ? `Continue the AI chat (${t.chat_count} messages)` : 'Chat with AI about this ticket';
   current = t;
   $('dTitle').textContent = t.title;
   $('dMeta').innerHTML =
@@ -582,26 +607,11 @@ function detail(t) {
 }
 
 $('dClose').onclick = () => $('sheet').close();
-$('aForm').onsubmit = async e => {
+$('aForm').onsubmit = e => {
   e.preventDefault();
-  const instruction = $('aText').value.trim(), btn = $('aGo');
-  if (!instruction) { $('aErr').textContent = 'Write what to change first.'; return; }
-  $('aErr').textContent = '';
-  btn.disabled = true; btn.firstChild.textContent = 'Working…';
-  try {
-    const r = await fetch('/api/refine', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ticket: current, instruction})});
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'The AI could not refine it');
-    const t = {...current, ...d};
-    $('sheet').close();
-    await openForm(t, current.id);
-    $('fTitle').textContent = 'Review AI changes';
-  } catch (err) {
-    $('aErr').textContent = err.message;
-  } finally {
-    btn.disabled = false; btn.firstChild.textContent = 'Refine';
-  }
+  const text = $('aText').value.trim(), t = current;
+  $('sheet').close();
+  openChat(t, text);
 };
 $('dEdit').onclick = () => { $('sheet').close(); openForm(current, current.id); };
 $('dCopy').onclick = () => copy(asTemplate(current))
@@ -624,6 +634,7 @@ async function openForm(t, id) {
   $('form').reset();
   $('fErr').textContent = '';
   $('fTitle').textContent = id ? 'Edit ticket' : 'New ticket';
+  pendingChat = null;
   for (const k of Object.values(KEYS)) if (t[k]) $('form').elements[k].value = t[k];
   const sec = $('form').elements.secret;
   if (id && t.has_secret) {
@@ -634,8 +645,108 @@ async function openForm(t, id) {
   $('editor').dataset.id = id || '';
 }
 
-$('add').onclick = () => openForm({section: ['All', 'Board'].includes(section) ? 'Networking' : section,
-                                   status: 'red'}, null);
+const blankTicket = () => ({section: ['All', 'Board'].includes(section) ? 'Networking' : section,
+                            status: 'red'});
+$('add').onclick = () => openChat(null, '');
+
+/* ---------- AI chat ---------- */
+const LABEL = {title: 'title', section: 'section', status: 'status', problem: 'problem',
+               cause: 'cause', fix: 'fix', open: 'still open'};
+function drawChat(waiting) {
+  $('cLog').replaceChildren(...chatLog.map(m => {
+    const d = document.createElement('div');
+    d.className = 'bub ' + m.role;
+    d.textContent = m.content;
+    return d;
+  }));
+  if (waiting) {
+    const d = document.createElement('div');
+    d.className = 'bub assistant wait';
+    d.textContent = 'Thinking…';
+    $('cLog').append(d);
+  }
+  $('cLog').scrollTop = $('cLog').scrollHeight;
+  $('cProp').replaceChildren();
+  if (!chatProp || waiting) return;
+  const box = document.createElement('div');
+  box.className = 'prop';
+  const b = document.createElement('b'), s = document.createElement('span'), go = document.createElement('button');
+  if (chatTicket) {
+    const changed = Object.keys(LABEL).filter(k => (chatProp[k] || '') !== (chatTicket[k] || ''));
+    if (!changed.length) return;
+    b.textContent = 'AI suggests changes';
+    s.textContent = 'Changes: ' + changed.map(k => LABEL[k]).join(', ');
+    go.textContent = 'Review and apply';
+    go.onclick = async () => {
+      $('chat').close();
+      await openForm({...chatTicket, ...chatProp}, chatTicket.id);
+      $('fTitle').textContent = 'Review AI changes';
+    };
+  } else {
+    b.textContent = chatProp.title || 'Ticket ready';
+    s.textContent = [chatProp.section, STATUS[chatProp.status]].filter(Boolean).join(' · ');
+    go.textContent = 'Create ticket';
+    go.onclick = async () => {
+      const log = chatLog.slice();
+      $('chat').close();
+      await openForm(chatProp, null);
+      pendingChat = log;
+      $('fTitle').textContent = 'Review new ticket';
+      if (!chatProp.section) { $('form').elements.section.value = ''; $('fErr').textContent = 'Choose a section to save this.'; }
+    };
+  }
+  box.append(b, s, go);
+  $('cProp').append(box);
+}
+
+async function openChat(ticket, first) {
+  chatTicket = ticket; chatLog = []; chatProp = null;
+  $('cTitle').textContent = ticket ? ticket.title : 'New ticket';
+  $('cSub').textContent = ticket ? `${serial(ticket.id)} · chat with AI` : 'Tell the AI what happened. It writes the ticket.';
+  $('cText').placeholder = ticket ? 'Ask, or tell what changed' : 'Describe the problem';
+  $('cManual').style.display = ticket ? 'none' : 'block';
+  $('cErr').textContent = ''; $('cText').value = '';
+  if (ticket) {
+    try { chatLog = await (await fetch(`/api/tickets/${ticket.id}/chat`)).json(); } catch { chatLog = []; }
+  }
+  drawChat(false);
+  $('chat').showModal();
+  if (first) sendChat(first); else $('cText').focus();
+}
+
+async function sendChat(text) {
+  chatLog.push({role: 'user', content: text});
+  $('cErr').textContent = '';
+  $('cGo').disabled = true;
+  drawChat(true);
+  try {
+    const r = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ticket: chatTicket, messages: chatLog})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'The AI did not answer');
+    chatLog.push({role: 'assistant', content: d.reply});
+    if (d.ticket) chatProp = d.ticket;
+    if (chatTicket) fetch(`/api/tickets/${chatTicket.id}/chat`, {method: 'PUT',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({messages: chatLog})}).then(load);
+  } catch (err) {
+    chatLog.pop();
+    $('cText').value = text;
+    $('cErr').textContent = err.message;
+  } finally {
+    $('cGo').disabled = false;
+    drawChat(false);
+  }
+}
+
+$('cForm').onsubmit = e => {
+  e.preventDefault();
+  const text = $('cText').value.trim();
+  if (!text) return;
+  $('cText').value = '';
+  sendChat(text);
+};
+$('cClose').onclick = () => $('chat').close();
+$('cManual').onclick = () => { $('chat').close(); openForm(blankTicket(), null); };
 $('fCancel').onclick = () => $('editor').close();
 
 $('form').onsubmit = e => {
@@ -649,7 +760,13 @@ async function save(body, id, fromForm) {
       method: id ? 'PUT' : 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body)});
-    if (!r.ok) throw new Error((await r.json()).error || 'Could not save');
+    const res = await r.json();
+    if (!r.ok) throw new Error(res.error || 'Could not save');
+    if (fromForm && !id && pendingChat && res.id) {
+      await fetch(`/api/tickets/${res.id}/chat`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({messages: pendingChat})});
+    }
+    if (fromForm) pendingChat = null;
     if (fromForm) $('editor').close(); else $('sheet').close();
     await load();
     toast('Saved');
