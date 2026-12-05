@@ -15,6 +15,13 @@ Then open `http://<this-machine-ip>:8080` from any device on your home network.
 On the iPhone: open that address in Safari, tap Share, then **Add to Home Screen**.
 It opens without the Safari bars and uses its own icon.
 
+## Desktop icon (Linux)
+
+    bash desktop.sh
+
+Creates a **Ticket Notebook** icon. Clicking it starts the app if needed and opens it.
+To stop it: `bash desktop.sh stop`. After a `git pull`, stop it and click the icon again.
+
 ## Using it
 
 - Each card shows its serial number, section, opening date, title and the first
