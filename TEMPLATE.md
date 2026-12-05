@@ -1,6 +1,6 @@
 # Short title
 
-- **Status:** 🔴 Open / 🟡 In progress / 🟢 Fixed
+- **Status:** 🔴 Open / 🟡 In progress / ⚪ Paused / 🟢 Fixed
 - **Section:** Networking / HA / Proxmox
 - **Date:** YYYY-MM-DD
 

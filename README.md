@@ -25,7 +25,7 @@ To stop it: `bash desktop.sh stop`. After a `git pull`, stop it and click the ic
 ## Using it
 
 - **Board** (the first chip, shown on start) has one card per section with a status light:
-  red if any ticket is open, yellow if any is partly fixed, green otherwise. Problems come first.
+  red if any ticket is open, yellow if any is partly fixed, grey if only paused ones are left, green otherwise. Problems come first.
   Tap a card to see that section's tickets.
 - Each card shows its serial number, section, opening date, title and the first
   line of the problem. The serial is given on saving and never changes, so

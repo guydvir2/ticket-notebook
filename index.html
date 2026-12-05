@@ -13,9 +13,9 @@
 <title>Tickets</title>
 <style>
 :root{--bg:#F2F2F7;--card:#FFF;--ink:#111;--muted:#6C6C70;--line:#DCDCE1;--search:#E3E3E9;
-  --accent:#0066D6;--red:#E5383B;--yellow:#D98E04;--green:#248A3D}
+  --accent:#0066D6;--red:#E5383B;--yellow:#D98E04;--green:#248A3D;--gray:#8E8E93}
 @media (prefers-color-scheme:dark){:root{--bg:#1C1C1E;--card:#2A2A2D;--ink:#EDEDF0;--muted:#9A9AA0;
-  --line:#3A3A3D;--search:#2A2A2D;--accent:#409CFF;--red:#FF6961;--yellow:#FFB340;--green:#4CD964}}
+  --line:#3A3A3D;--search:#2A2A2D;--accent:#409CFF;--red:#FF6961;--yellow:#FFB340;--green:#4CD964;--gray:#98989F}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
 body{margin:0 auto;max-width:640px;background:var(--bg);color:var(--ink);
@@ -44,7 +44,7 @@ h1{margin:0;font-size:34px;font-weight:700}
 .meta{font-size:13px;color:var(--muted)}
 .gist{margin:0;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chev{color:var(--muted);font-size:20px}
-.red{color:var(--red)}.yellow{color:var(--yellow)}.green{color:var(--green)}
+.red{color:var(--red)}.yellow{color:var(--yellow)}.green{color:var(--green)}.gray{color:var(--gray)}
 .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:6px}
 .sys{display:flex;flex-direction:column;gap:4px;text-align:left;padding:12px 14px;background:var(--card);
   border-radius:12px;box-shadow:inset 0 4px 0 currentColor;padding-top:16px}
@@ -52,7 +52,7 @@ h1{margin:0;font-size:34px;font-weight:700}
 .sys b{color:var(--ink);font-size:17px;font-weight:500;overflow-wrap:anywhere}
 .sys span{font-size:13px;color:var(--muted)}
 .sys .lamp{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
-.sys.red .lamp{background:var(--red)}.sys.yellow .lamp{background:var(--yellow)}.sys.green .lamp{background:var(--green)}
+.sys.red .lamp{background:var(--red)}.sys.yellow .lamp{background:var(--yellow)}.sys.green .lamp{background:var(--green)}.sys.gray .lamp{background:var(--gray)}
 .empty{padding:52px 8px;text-align:center;color:var(--muted)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
 .fab{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 24px);width:56px;height:56px;
@@ -72,6 +72,7 @@ dialog::backdrop{background:#0008}
 .seg button.red[aria-pressed=true]{color:var(--red)}
 .seg button.yellow[aria-pressed=true]{color:var(--yellow)}
 .seg button.green[aria-pressed=true]{color:var(--green)}
+.seg button.gray[aria-pressed=true]{color:var(--gray)}
 .seg .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:currentColor}
 .field{margin-bottom:14px;padding:10px 14px;border-radius:12px;background:var(--card)}
 .field h3{margin:0 0 3px;font-size:12px;font-weight:400;color:var(--muted)}
@@ -148,7 +149,7 @@ label textarea{min-height:80px;resize:vertical}
   <label>Section<select name="section">
     </select></label>
   <label>Status<select name="status">
-    <option value="red">Open</option><option value="yellow">Partly fixed</option>
+    <option value="red">Open</option><option value="yellow">Partly fixed</option><option value="gray">Paused</option>
     <option value="green">Fixed</option></select></label>
   <label>Problem<textarea name="problem" placeholder="What you saw"></textarea></label>
   <label>Cause<textarea name="cause" placeholder="Why it happened"></textarea></label>
@@ -232,7 +233,7 @@ label textarea{min-height:80px;resize:vertical}
 <script>
 const $ = id => document.getElementById(id);
 let SECTIONS = [];
-const STATUS = {red: 'open', yellow: 'partly fixed', green: 'fixed'};
+const STATUS = {red: 'open', yellow: 'partly fixed', gray: 'paused', green: 'fixed'};
 const LABELS = {problem: 'Problem', cause: 'Cause', fix: 'Fix', open: 'Still open'};
 const KEYS = {title: 'title', section: 'section', status: 'status', problem: 'problem',
               cause: 'cause', fix: 'fix', 'still open': 'open'};
@@ -447,13 +448,14 @@ function render() {
 
 /* ---------- systems board ---------- */
 function board() {
-  const rank = {red: 0, yellow: 1, green: 2};
+  const rank = {red: 0, yellow: 1, gray: 2, green: 3};
   const cards = SECTIONS.map(name => {
     const ts = all.filter(t => t.section === name);
     const red = ts.filter(t => t.status === 'red').length;
     const yellow = ts.filter(t => t.status === 'yellow').length;
-    const status = red ? 'red' : yellow ? 'yellow' : 'green';
-    const parts = [red && `${red} open`, yellow && `${yellow} partly fixed`].filter(Boolean);
+    const gray = ts.filter(t => t.status === 'gray').length;
+    const status = red ? 'red' : yellow ? 'yellow' : gray ? 'gray' : 'green';
+    const parts = [red && `${red} open`, yellow && `${yellow} partly fixed`, gray && `${gray} paused`].filter(Boolean);
     return {name, status, red, yellow,
             note: parts.join(' · ') || (ts.length ? `all ${ts.length} fixed` : 'no tickets')};
   }).sort((a, b) => rank[a.status] - rank[b.status] || b.red - a.red || b.yellow - a.yellow);
@@ -468,7 +470,7 @@ function board() {
     b.onclick = () => { section = c.name; render(); };
     return b;
   }));
-  const bad = cards.filter(c => c.status !== 'green').length;
+  const bad = cards.filter(c => c.status === 'red' || c.status === 'yellow').length;
   const head = document.createElement('div');
   head.className = 'head';
   head.textContent = bad ? `${bad} of ${cards.length} systems need work` : `All ${cards.length} systems fine`;

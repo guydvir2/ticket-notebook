@@ -9,7 +9,7 @@ DB = os.environ.get("TN_DB", os.path.join(BASE, "tickets.db"))
 PORT = int(os.environ.get("TN_PORT", "8080"))
 FIELDS = ["title", "section", "status", "problem", "cause", "fix", "open"]
 SECTIONS = ["Networking", "HA", "Proxmox"]
-STATUSES = ["red", "yellow", "green"]
+STATUSES = ["red", "yellow", "gray", "green"]
 
 
 # Windows Explorer will not name a file ".env", so ai.env (and ai.env.txt) work too
@@ -150,12 +150,12 @@ def clean(d):
 
 PROMPT = """You turn raw notes about a home-lab or smart-home problem into one ticket.
 The input may be an error message, a log, or a pasted chat. Reply with JSON only, no other text:
-{"title": "...", "section": "...", "status": "red|yellow|green",
+{"title": "...", "section": "...", "status": "red|yellow|gray|green",
  "problem": "...", "cause": "...", "fix": "...", "open": "..."}
 Rules:
 - title: short, under 60 characters, says what is broken.
 - section: exactly one of: %s. Pick the closest.
-- status: red if nothing is fixed yet, yellow if partly fixed, green if fixed.
+- status: red if nothing is fixed yet, yellow if partly fixed, gray if work is paused or waiting, green if fixed.
 - problem: what was seen, in 1-3 plain sentences. Keep the key error line in `backticks`.
 - cause: why it happened, or "" if not known yet.
 - fix: the steps that worked or should be tried, one per line, commands in `backticks`.
@@ -236,7 +236,7 @@ class H(BaseHTTPRequestHandler):
             c = db()
             rows = [dict(r) for r in c.execute(
                 "SELECT * FROM tickets ORDER BY CASE status WHEN 'red' THEN 0 "
-                "WHEN 'yellow' THEN 1 ELSE 2 END, updated DESC, id DESC")]
+                "WHEN 'yellow' THEN 1 WHEN 'gray' THEN 2 ELSE 3 END, updated DESC, id DESC")]
             c.close()
             for r in rows:  # the secret stays on the server until asked for
                 r["has_secret"] = bool(r.pop("secret", ""))
