@@ -57,6 +57,14 @@ Copy `.env.example` to `ai.env` next to `app.py` and fill in your OmniRoute addr
 API key and combo. `ai.env` is ignored by git, so the key stays off GitHub.
 Restart the app; its start message says `AI writer: on`.
 
+## Updates
+
+The bar at the bottom shows the app version. The app checks GitHub on start and every
+6 hours, and says when a newer version is out. Tap **Update**: it pulls the new code,
+restarts itself and reloads the page. Your tickets and keys are not touched.
+It needs `git`, a copy made with `git clone`, and no local code changes.
+To release a new version, raise the number in `VERSION`.
+
 ## Data
 
 Everything lives in `tickets.db` next to `app.py`. Back that file up, and `secret.key` with it.

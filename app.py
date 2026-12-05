@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ticket Notebook - local web server. Python standard library only."""
 import json, os, re, sqlite3, datetime, mimetypes, socket, urllib.request, urllib.error
-import base64, hashlib, hmac, secrets
+import base64, hashlib, hmac, secrets, subprocess, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -10,6 +10,69 @@ PORT = int(os.environ.get("TN_PORT", "8080"))
 FIELDS = ["title", "section", "status", "problem", "cause", "fix", "open"]
 SECTIONS = ["Networking", "HA", "Proxmox"]
 STATUSES = ["red", "yellow", "gray", "green"]
+
+
+# ---------- version and self-update (git) ----------
+def read_version(text=None):
+    if text is None:
+        try:
+            with open(os.path.join(BASE, "VERSION")) as f:
+                text = f.read()
+        except OSError:
+            return "0.0.0"
+    return text.strip() or "0.0.0"
+
+
+VERSION = read_version()
+BOOT = f"{os.getpid()}-{time.time():.0f}"
+_check = {"at": 0, "info": None}
+_lock = threading.Lock()
+
+
+def git(*args, timeout=30):
+    r = subprocess.run(["git", "-C", BASE, *args], capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        msg = (r.stderr or r.stdout).strip()
+        raise RuntimeError(msg.splitlines()[-1] if msg else "git failed")
+    return r.stdout.strip()
+
+
+def version_info(refresh=False):
+    """Compare this copy with GitHub. Cached for 10 minutes."""
+    with _lock:
+        if not refresh and _check["info"] and time.time() - _check["at"] < 600:
+            return _check["info"]
+        info = {"version": VERSION, "latest": VERSION, "behind": 0, "can_update": False, "error": ""}
+        step = "git"
+        try:
+            git("rev-parse", "--is-inside-work-tree", timeout=5)
+            step = "fetch"
+            git("fetch", "--quiet", timeout=20)
+            step = "compare"
+            info["behind"] = int(git("rev-list", "--count", "HEAD..@{u}"))
+            try:
+                info["latest"] = read_version(git("show", "@{u}:VERSION"))
+            except RuntimeError:
+                pass
+            dirty = git("status", "--porcelain", "--untracked-files=no")
+            if info["behind"] and dirty:
+                info["error"] = "Local code edits block updates"
+            info["can_update"] = info["behind"] > 0 and not dirty
+        except FileNotFoundError:
+            info["error"] = "git is not installed"
+        except (RuntimeError, subprocess.TimeoutExpired, ValueError) as e:
+            info["error"] = {"git": "Not a git copy, can't update",
+                             "fetch": "Can't reach GitHub"}.get(step, str(e))
+        _check.update(at=time.time(), info=info)
+        return info
+
+
+def restart_soon():
+    """Replace this process with a fresh copy of the new code."""
+    def go():
+        time.sleep(0.7)
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+    threading.Thread(target=go, daemon=True).start()
 
 
 # Windows Explorer will not name a file ".env", so ai.env (and ai.env.txt) work too
@@ -232,6 +295,8 @@ class H(BaseHTTPRequestHandler):
             if ctype.startswith("text/") or "json" in ctype:
                 ctype += "; charset=utf-8"
             return self.send(200, body, ctype)
+        if self.path.split("?")[0] == "/api/version":
+            return self.send(200, {**version_info("refresh=1" in self.path), "boot": BOOT})
         if self.path == "/api/tickets":
             c = db()
             rows = [dict(r) for r in c.execute(
@@ -424,6 +489,19 @@ class H(BaseHTTPRequestHandler):
         except RuntimeError as e:
             self.send(502, {"error": str(e)})
 
+    def update(self):
+        info = version_info(refresh=True)
+        if not info["can_update"]:
+            return self.send(409, {"error": info["error"] or "Already up to date"})
+        try:
+            git("pull", "--ff-only", "--quiet", timeout=60)
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            return self.send(502, {"error": "Update failed: " + str(e)})
+        new = read_version()
+        print(f"Updated {VERSION} -> {new}. Restarting.", flush=True)
+        self.send(200, {"version": new, "boot": BOOT})
+        restart_soon()
+
     def do_POST(self):
         if self.path == "/api/notes":
             return self.write_note()
@@ -435,6 +513,8 @@ class H(BaseHTTPRequestHandler):
             return self.add_section()
         if self.path == "/api/tickets":
             return self.write_ticket()
+        if self.path == "/api/update":
+            return self.update()
         self.send(404, {"error": "not found"})
 
     def do_PUT(self):
@@ -477,7 +557,7 @@ def lan_ip():
 if __name__ == "__main__":
     init()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), H)
-    print("Ticket Notebook is running.")
+    print(f"Ticket Notebook {VERSION} is running.")
     print(f"  This computer:  http://localhost:{PORT}")
     ip = lan_ip()
     if ip:
