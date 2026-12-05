@@ -1,4 +1,4 @@
-# Ticket Notebook
+# Tickets AI
 
 A logbook for home fixes. Python standard library only, no packages to install.
 
@@ -19,7 +19,7 @@ It opens without the Safari bars and uses its own icon.
 
     bash desktop.sh
 
-Creates a **Ticket Notebook** icon. Clicking it starts the app if needed and opens it.
+Creates a **Tickets AI** icon. Clicking it starts the app if needed and opens it.
 To stop it: `bash desktop.sh stop`. After a `git pull`, stop it and click the icon again.
 
 ## Using it
@@ -35,6 +35,9 @@ To stop it: `bash desktop.sh stop`. After a `git pull`, stop it and click the ic
 - Each ticket has an **urgency** (low, normal, high) and an optional **finish by** date.
   High comes first in its group; a red tag shows when a ticket is overdue.
 - Tap a ticket to read it. Change status straight from that screen.
+- **Ask AI to refine** (inside a ticket): type what to change, e.g. "add the fix: new PSU" or
+  "shorten the problem". The AI rewrites the ticket and opens it for review before saving.
+  Urgency, date and the secret note are never sent or changed.
 - **Copy for chat** puts the ticket back in template form, ready to paste into a chat.
 - **paste** takes an error, a log or part of a chat. The AI writes the ticket and
   opens it for review before saving. A filled template is read directly, no AI needed.

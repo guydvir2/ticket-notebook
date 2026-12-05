@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ticket Notebook - local web server. Python standard library only."""
+"""Tickets AI - local web server. Python standard library only."""
 import json, os, re, sqlite3, datetime, mimetypes, socket, urllib.request, urllib.error
 import base64, hashlib, hmac, secrets, subprocess, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -239,16 +239,29 @@ Rules:
 Write in English."""
 
 
-def draft(text):
-    """Ask the OmniRoute gateway to write a ticket from raw text."""
+REFINE = """You improve one existing home-lab or smart-home ticket.
+You get the ticket as JSON and an instruction from its owner. Apply the instruction and reply with
+the whole updated ticket as JSON only, same keys:
+{"title": "...", "section": "...", "status": "red|yellow|gray|green",
+ "problem": "...", "cause": "...", "fix": "...", "open": "..."}
+Rules:
+- Change only what the instruction asks for, or what it clearly implies. Keep the rest word for word.
+- section stays one of: %s.
+- Keep `backticks` around commands and paths, and "[ ] item" / "[x] item" lines in open.
+- Never invent facts that are not in the ticket or the instruction.
+- Replace any password, token, API key or private key with [hidden].
+Write in English."""
+
+
+def ask_ai(system, user, names):
+    """Send one request to the OmniRoute gateway and read a ticket back."""
     if not (AI_URL and AI_KEY):
-        raise RuntimeError("AI is not set up. Add TN_AI_URL and TN_AI_KEY to .env")
-    names = sections()
+        raise RuntimeError("AI is not set up. Add TN_AI_URL and TN_AI_KEY to ai.env")
     req = urllib.request.Request(
         AI_URL + "/chat/completions",
         data=json.dumps({"model": AI_MODEL, "temperature": 0.2, "messages": [
-            {"role": "system", "content": PROMPT % ", ".join(names)},
-            {"role": "user", "content": text}]}).encode(),
+            {"role": "system", "content": system},
+            {"role": "user", "content": user}]}).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + AI_KEY})
     try:
         with urllib.request.urlopen(req, timeout=90) as r:
@@ -271,9 +284,33 @@ def draft(text):
         v = t[f]
         t[f] = "\n".join(map(str, v)) if isinstance(v, list) else str(v or "").strip()
     t["section"] = next((n for n in names if n.lower() == t["section"].lower()), "")
+    return t
+
+
+def draft(text):
+    """Write a new ticket from raw text."""
+    names = sections()
+    t = ask_ai(PROMPT % ", ".join(names), text, names)
     if t["status"] not in STATUSES:
         t["status"] = "red"
     t["urgency"], t["due"] = "normal", ""
+    return t
+
+
+AI_KEYS = ["title", "section", "status", "problem", "cause", "fix", "open"]
+
+
+def refine(ticket, instruction):
+    """Rewrite an existing ticket by the owner's instruction. Secret notes never go to the AI."""
+    names = sections()
+    old = {k: str(ticket.get(k, "") or "") for k in FIELDS}
+    send = json.dumps({k: old[k] for k in AI_KEYS}, ensure_ascii=False)
+    t = ask_ai(REFINE % ", ".join(names), f"Ticket:\n{send}\n\nInstruction:\n{instruction}", names)
+    for k in ("title", "section"):
+        t[k] = t[k] or old[k]
+    if t["status"] not in STATUSES:
+        t["status"] = old["status"]
+    t["urgency"], t["due"] = old["urgency"], old["due"]  # these stay yours
     return t
 
 
@@ -483,6 +520,26 @@ class H(BaseHTTPRequestHandler):
             c.close()
         self.send(200, {"name": name})
 
+    def write_refine(self):
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            return self.send(415, {"error": "Send JSON"})
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            if not 0 < n <= 60000:
+                raise ValueError("Too long, keep the request short")
+            d = json.loads(self.rfile.read(n))
+            if not isinstance(d, dict) or not isinstance(d.get("ticket"), dict):
+                raise ValueError("Send a ticket")
+            ask = str(d.get("instruction", "")).strip()
+            if not ask:
+                raise ValueError("Tell the AI what to change")
+        except ValueError as e:
+            return self.send(400, {"error": str(e)})
+        try:
+            self.send(200, refine(d["ticket"], ask))
+        except RuntimeError as e:
+            self.send(502, {"error": str(e)})
+
     def write_draft(self):
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.send(415, {"error": "Send JSON"})
@@ -521,6 +578,8 @@ class H(BaseHTTPRequestHandler):
             return self.add_notebook()
         if self.path == "/api/draft":
             return self.write_draft()
+        if self.path == "/api/refine":
+            return self.write_refine()
         if self.path == "/api/sections":
             return self.add_section()
         if self.path == "/api/tickets":
@@ -569,7 +628,7 @@ def lan_ip():
 if __name__ == "__main__":
     init()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), H)
-    print(f"Ticket Notebook {VERSION} is running.")
+    print(f"Tickets AI {VERSION} is running.")
     print(f"  This computer:  http://localhost:{PORT}")
     ip = lan_ip()
     if ip:

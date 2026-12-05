@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Desktop icon for Ticket Notebook (Linux).
+# Desktop icon for Tickets AI (Linux).
 #   bash desktop.sh         create the icon (run once)
 #   bash desktop.sh start   start the app if needed and open it
 #   bash desktop.sh stop    stop the app
@@ -17,7 +17,7 @@ sys.exit(0 if o.open(sys.argv[1], timeout=1).headers["Server"].startswith("Ticke
 
 fail() {
     echo "$1" >&2
-    command -v notify-send >/dev/null && notify-send "Ticket Notebook" "$1" || true
+    command -v notify-send >/dev/null && notify-send "Tickets AI" "$1" || true
     exit 1
 }
 
@@ -51,7 +51,7 @@ install)
     cat >"$APPS/ticket-notebook.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Ticket Notebook
+Name=Tickets AI
 Exec=bash "$DIR/desktop.sh" start
 Icon=$DIR/icon-512.png
 Terminal=false
