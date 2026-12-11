@@ -6,7 +6,12 @@
 set -eu
 
 DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-PORT="${TN_PORT:-8080}"
+# Docker mode (docker-compose.yml): port 8092, started with docker compose
+if [ -f "$DIR/docker-compose.yml" ] && command -v docker >/dev/null && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx ticket-notebook; then
+    DOCKER=1; PORT="${TN_PORT:-8092}"
+else
+    DOCKER=0; PORT="${TN_PORT:-8080}"
+fi
 URL="http://localhost:$PORT"
 
 up() {
@@ -33,6 +38,11 @@ open_window() {
 
 case "${1:-install}" in
 start)
+    if ! up && [ "$DOCKER" = 1 ]; then
+        (cd "$DIR" && docker compose up -d >/dev/null 2>&1)
+        for _ in $(seq 50); do up && break; sleep 0.2; done
+        up || fail "Could not start the container. See: docker compose logs"
+    fi
     if ! up; then
         cd "$DIR"
         nohup python3 "$DIR/app.py" >"$DIR/app.log" 2>&1 &
@@ -42,7 +52,8 @@ start)
     open_window
     ;;
 stop)
-    pkill -f "$DIR/app.py" && echo "Stopped." || echo "Not running."
+    if [ "$DOCKER" = 1 ]; then (cd "$DIR" && docker compose stop) && echo "Stopped."
+    else pkill -f "$DIR/app.py" && echo "Stopped." || echo "Not running."; fi
     ;;
 install)
     APPS="$HOME/.local/share/applications"

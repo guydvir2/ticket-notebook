@@ -1,0 +1,23 @@
+# Tickets AI in Docker - always on (the iPhone home-screen app needs it running).
+#   Start / rebuild:  docker compose up -d --build
+#   Logs:             docker compose logs -f
+#   Stop:             docker compose down
+# Update: the Update button in the app (git pull + restart, as before).
+services:
+  ticket-notebook:
+    build: .
+    container_name: ticket-notebook
+    restart: unless-stopped
+    ports:
+      - "8092:8092"              # 8080 is taken by BoilerMind
+    user: "1000:1000"            # guyd - owns tickets.db, secret.key and the git copy
+    environment:
+      TN_PORT: "8092"
+      TZ: Asia/Jerusalem
+      HOME: /tmp
+      # let git work on the mounted folder (owned by guyd)
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: "*"
+    volumes:
+      - .:/app                   # code + tickets.db + secret.key + ai.env (same files as today)

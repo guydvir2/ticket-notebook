@@ -15,6 +15,15 @@ Then open `http://<this-machine-ip>:8080` from any device on your home network.
 On the iPhone: open that address in Safari, tap Share, then **Add to Home Screen**.
 It opens without the Safari bars and uses its own icon.
 
+## Docker (VM debian13)
+
+    docker compose up -d --build
+
+Always on, port **8092** (8080 is BoilerMind): `http://<VM-IP>:8092`.
+Same folder, same `tickets.db`, `secret.key` and `ai.env`. The in-app **Update** button
+still works (it pulls into the mounted folder and restarts). Logs: `docker compose logs -f`.
+If the Dockerfile itself changes, rebuild with `docker compose up -d --build`.
+
 ## Desktop icon (Linux)
 
     bash desktop.sh
